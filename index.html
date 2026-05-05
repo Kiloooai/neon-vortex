@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neon Vortex</title>
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+body {
+  overflow:hidden; background:#000; font-family:'Courier New',monospace; color:#0ff;
+  text-shadow:0 0 5px #0ff; cursor:crosshair;
+}
+canvas{ display:block; }
+.controls{
+  position:absolute; top:20px; left:20px; background:rgba(0,0,0,0.7);
+  padding:12px; border-radius:8px; border:1px solid rgba(0,255,255,0.3);
+  backdrop-filter:blur(4px); z-index:100; user-select:none; width:200px; font-size:12px;
+}
+h2{ margin-bottom:8px; color:#0f0; text-shadow:0 0 8px #0f0; font-size:14px; }
+.control-group{ margin-bottom:8px; }
+label{ display:block; font-size:10px; color:#f0f; margin-bottom:3px; }
+.value-display{ float:right; color:#fff; font-weight:bold; }
+input[type=range]{ width:100%; accent-color:#0f0; }
+.buttons{ display:flex; gap:6px; margin-top:8px; }
+button{
+  flex:1; padding:6px; background:transparent; border:1px solid #0ff; color:#0ff;
+  border-radius:4px; cursor:pointer; font-family:inherit; font-size:10px;
+}
+button:hover{ background:rgba(0,255,255,0.1); }
+.stats{
+  position:absolute; top:20px; right:20px; color:#ff0;
+  text-shadow:0 0 8px #ff0; font-size:12px; background:rgba(0,0,0,0.7);
+  padding:8px; border-radius:6px; border:1px solid rgba(255,255,0,0.3);
+}
+.instructions{
+  position:absolute; bottom:12px; left:50%; transform:translateX(-50%);
+  color:#888; font-size:11px; text-align:center; max-width:500px; pointer-events:none;
+}
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div class="controls">
+<h2>◎ NEON VORTEX</h2>
+<div class="control-group">
+<label>Particles <span class="value-display" id="countVal">2000</span></label>
+<input type="range" id="particleCount" min="100" max="5000" value="2000">
+</div>
+<div class="control-group">
+<label>Vortex Strength <span class="value-display" id="vortexVal">0.5</span></label>
+<input type="range" id="vortexStrength" min="0.1" max="2.0" step="0.05" value="0.5">
+</div>
+<div class="control-group">
+<label>Rotation Speed <span class="value-display" id="rotVal">0.2</span></label>
+<input type="range" id="rotation" min="-1.0" max="1.0" step="0.05" value="0.2">
+</div>
+<div class="control-group">
+<label>Trail Fade <span class="value-display" id="fadeVal">0.05</span></label>
+<input type="range" id="trailFade" min="0.01" max="0.2" step="0.01" value="0.05">
+</div>
+<div class="control-group">
+<label>Mouse Force <span class="value-display" id="mouseVal">0.3</span></label>
+<input type="range" id="mouseForce" min="0" max="1.0" step="0.05" value="0.3">
+</div>
+<div class="control-group">
+<label>Color Speed <span class="value-display" id="colorSpdVal">0.4</span></label>
+<input type="range" id="colorSpeed" min="0" max="1.0" step="0.05" value="0.4">
+</div>
+<div class="buttons">
+<button id="pauseBtn">Pause</button>
+<button id="resetBtn">Reset</button>
+</div>
+</div>
+
+<div class="stats">
+<div>Particles: <span id="particleStat">0</span></div>
+<div>FPS: <span id="fps">60</span></div>
+</div>
+
+<div class="instructions">
+Particles swirl in a vortex. Move mouse to attract/repel. Click to burst new particles.
+</div>
+
+<script>
+const canvas=document.getElementById('canvas'); const ctx=canvas.getContext('2d');
+// Controls
+const countSlider=document.getElementById('particleCount'); const vortexSlider=document.getElementById('vortexStrength');
+const rotSlider=document.getElementById('rotation'); const fadeSlider=document.getElementById('trailFade');
+const mouseSlider=document.getElementById('mouseForce'); const colorSpdSlider=document.getElementById('colorSpeed');
+const pauseBtn=document.getElementById('pauseBtn'); const resetBtn=document.getElementById('resetBtn');
+const particleEl=document.getElementById('particleStat'); const fpsEl=document.getElementById('fps');
+
+function updateDisplays(){
+  document.getElementById('countVal').textContent=countSlider.value;
+  document.getElementById('vortexVal').textContent=vortexSlider.value;
+  document.getElementById('rotVal').textContent=rotSlider.value;
+  document.getElementById('fadeVal').textContent=fadeSlider.value;
+  document.getElementById('mouseVal').textContent=mouseSlider.value;
+  document.getElementById('colorSpdVal').textContent=colorSpdSlider.value;
+}
+[countSlider,vortexSlider,rotSlider,fadeSlider,mouseSlider,colorSpdSlider].forEach(e=>e.addEventListener('input',updateDisplays));
+
+let width,height,halfW,halfH;
+let running=true; let lastTime=0; let frameCount=0; let lastFpsTime=0; let hueCycle=0;
+
+// Particles
+class Particle{
+  constructor(x,y){
+    this.x=x; this.y=y;
+    this.vx=0; this.vy=0;
+    this.life=Math.random()*200+100;
+    this.maxLife=this.life;
+    this.hue=Math.random()*360;
+    this.size=Math.random()*2+1;
+  }
+}
+let particles=[];
+
+function resize(){ width=canvas.width=window.innerWidth; height=canvas.height=window.innerHeight; halfW=width/2; halfH=height/2; }
+window.addEventListener('resize',resize); resize();
+
+// Mouse interaction
+let mouseX=halfW, mouseY=halfH;
+let mouseActive=false;
+window.addEventListener('mousemove',e=>{ mouseX=e.clientX; mouseY=e.clientY; mouseActive=true; });
+canvas.addEventListener('mousedown',e=>{
+  // Burst add particles at click
+  const burst=50;
+  for(let i=0;i<burst;i++){
+    const p=new Particle(e.clientX, e.clientY);
+    p.vx=(Math.random()-0.5)*10; p.vy=(Math.random()-0.5)*10;
+    particles.push(p);
+  }
+  trimParticles();
+});
+
+function trimParticles(){
+  const maxCount=parseInt(countSlider.value);
+  while(particles.length>maxCount) particles.shift();
+}
+
+pauseBtn.addEventListener('click',()=>{ running=!running; pauseBtn.textContent=running?'Pause':'Resume'; });
+resetBtn.addEventListener('click',()=>{ particles=[]; });
+
+function computeVortexVelocity(x,y){
+  // Center-relative
+  const dx=x-halfW; const dy=y-halfH;
+  const distSq=dx*dx+dy*dy; const dist=Math.sqrt(distSq)+1;
+  // Tangential direction: perpendicular to radius
+  const tx = -dy/dist; const ty = dx/dist;
+  // Vortex strength increases with proximity to center
+  const strength = parseFloat(vortexSlider.value) * (300/dist);
+  const rot = parseFloat(rotSlider.value);
+  // Also include weak inward pull
+  const pull = 0.1;
+  return {
+    vx: tx * strength + (dx/dist)*pull + rot*0.5,
+    vy: ty * strength + (dy/dist)*pull + rot*0.5
+  };
+}
+
+function updateParticles(){
+  const mouseForce=parseFloat(mouseSlider.value);
+  for(const p of particles){
+    // Base vortex velocity
+    const v = computeVortexVelocity(p.x, p.y);
+    p.vx += v.vx * 0.1;
+    p.vy += v.vy * 0.1;
+    // Mouse attraction/repulsion
+    if(mouseActive){
+      const mdx=mouseX-p.x; const mdy=mouseY-p.y;
+      const mdist=Math.sqrt(mdx*mdx+mdy*mdy)+1;
+      p.vx += (mdx/mdist)*mouseForce*0.5;
+      p.vy += (mdy/mdist)*mouseForce*0.5;
+    }
+    // Apply velocity with damping
+    p.x += p.vx; p.y += p.vy;
+    p.vx *= 0.95; p.vy *= 0.95;
+    p.life--;
+  }
+  // Remove dead
+  for(let i=particles.length-1;i>=0;i--){
+    if(particles[i].life<=0) particles.splice(i,1);
+  }
+  // Maintain initial count by spawning new at center if needed
+  const targetCount=parseInt(countSlider.value);
+  while(particles.length<targetCount){
+    const angle=Math.random()*Math.PI*2;
+    const r=Math.random()*50;
+    const px=halfW+Math.cos(angle)*r; const py=halfH+Math.sin(angle)*r;
+    const p=new Particle(px,py);
+    particles.push(p);
+  }
+}
+
+function draw(){
+  const fade=parseFloat(fadeSlider.value);
+  ctx.fillStyle=`rgba(0,0,0,${fade})`;
+  ctx.fillRect(0,0,width,height);
+
+  for(const p of particles){
+    const alpha=p.life/p.maxLife;
+    const hue=(p.hue+hueCycle)%360;
+    ctx.fillStyle=`hsla(${hue},100%,60%,${alpha})`;
+    ctx.shadowColor=`hsla(${hue},100%,50%,0.8)`; ctx.shadowBlur=8;
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.size,0,Math.PI*2); ctx.fill();
+  }
+  ctx.shadowBlur=0;
+}
+
+function animate(timestamp){
+  const delta=timestamp-lastTime||16; lastTime=timestamp;
+  frameCount++;
+  if(timestamp-lastFpsTime>=1000){ fpsEl.textContent=frameCount; particleEl.textContent=particles.length; frameCount=0; lastFpsTime=timestamp; }
+  if(running){
+    hueCycle=(hueCycle+parseFloat(colorSpdSlider.value)*delta*0.01)%360;
+    updateParticles();
+    draw();
+  }
+  requestAnimationFrame(animate);
+}
+
+updateDisplays(); animate(0);
+</script>
+</body>
+</html>
